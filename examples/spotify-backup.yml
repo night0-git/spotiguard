@@ -1,0 +1,109 @@
+# Copy this file to `.github/workflows/spotify-backup.yml` in your PRIVATE backup repository.
+# Then add these Repository Secrets (Settings -> Secrets and variables -> Actions):
+#   - SPOTIFY_CLIENT_ID
+#   - SPOTIFY_CLIENT_SECRET
+#   - SPOTIFY_REFRESH_TOKEN
+#
+# To change the target folder inside your backup repo, edit DEFAULT_OUTPUT_DIR below
+# or set the repository variable SPOTIGUARD_OUTPUT_DIR.
+
+name: Spotify Backup
+
+env:
+  # Default folder inside this repo for Spotify backups (e.g. "spotify", "music/spotify").
+  # Resolution order: manual input `output_dir` > repo variable `SPOTIGUARD_OUTPUT_DIR` > this value.
+  DEFAULT_OUTPUT_DIR: "spotify"
+
+on:
+  schedule:
+    # Runs every 2 hours (at :17 past the hour to avoid top-of-the-hour load).
+    - cron: "17 */2 * * *"
+  workflow_dispatch:
+    inputs:
+      output_dir:
+        description: "Override backup directory for this run (e.g. spotify)"
+        required: false
+        default: ""
+      formats:
+        description: "Comma-separated formats (json,xspf,csv,jspf,m3u8)"
+        required: false
+        default: ""
+      owned_only:
+        description: "Only back up playlists owned by or collaborative with your account"
+        required: false
+        type: boolean
+        default: false
+      include_liked:
+        description: "Include Liked Songs in the backup"
+        required: false
+        type: boolean
+        default: true
+      prune:
+        description: "Remove backup files for deleted playlists from the working tree"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: spotiguard-backup
+  cancel-in-progress: false
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout backup repository
+        uses: actions/checkout@v4
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          version: "latest-known"
+          enable-cache: true
+
+      - name: Run spotiguard backup
+        env:
+          SPOTIFY_CLIENT_ID: ${{ secrets.SPOTIFY_CLIENT_ID }}
+          SPOTIFY_CLIENT_SECRET: ${{ secrets.SPOTIFY_CLIENT_SECRET }}
+          SPOTIFY_REFRESH_TOKEN: ${{ secrets.SPOTIFY_REFRESH_TOKEN }}
+          SPOTIGUARD_FORMATS: ${{ inputs.formats || vars.SPOTIGUARD_FORMATS || 'json,xspf,csv' }}
+          SPOTIGUARD_OUTPUT_DIR: ${{ inputs.output_dir || vars.SPOTIGUARD_OUTPUT_DIR || env.DEFAULT_OUTPUT_DIR }}
+          SPOTIGUARD_OWNED_ONLY: ${{ vars.SPOTIGUARD_OWNED_ONLY || 'false' }}
+          SPOTIGUARD_INCLUDE_LIKED: ${{ vars.SPOTIGUARD_INCLUDE_LIKED || 'true' }}
+          SPOTIGUARD_PRUNE: ${{ vars.SPOTIGUARD_PRUNE || 'false' }}
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_OWNED_ONLY: ${{ inputs.owned_only }}
+          INPUT_INCLUDE_LIKED: ${{ inputs.include_liked }}
+          INPUT_PRUNE: ${{ inputs.prune }}
+        run: |
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            export SPOTIGUARD_OWNED_ONLY="$INPUT_OWNED_ONLY"
+            export SPOTIGUARD_INCLUDE_LIKED="$INPUT_INCLUDE_LIKED"
+            export SPOTIGUARD_PRUNE="$INPUT_PRUNE"
+          fi
+          uvx --from git+https://github.com/night0-git/spotiguard spotiguard backup --summary-file "$GITHUB_STEP_SUMMARY"
+
+      - name: Commit and push backup changes
+        env:
+          BACKUP_DIR: ${{ inputs.output_dir || vars.SPOTIGUARD_OUTPUT_DIR || env.DEFAULT_OUTPUT_DIR }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git add -- "$BACKUP_DIR"
+
+          if git diff --cached --quiet; then
+            echo "No playlist changes detected; skipping commit."
+            exit 0
+          fi
+
+          changed_files="$(git diff --cached --name-only | wc -l | tr -d ' ')"
+          git commit -m "spotify: update playlists (${changed_files} file(s) changed)"
+
+          # Rebase before push so concurrent backup workflows in a shared repo do not collide.
+          git pull --rebase --autostash
+          git push

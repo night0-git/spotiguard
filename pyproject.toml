@@ -1,0 +1,35 @@
+[project]
+name = "spotiguard"
+version = "1.0.0"
+description = "Zero-dependency Python tool to back up Spotify playlists and Liked Songs in standard, git-friendly formats."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = []
+
+[project.scripts]
+spotiguard = "spotiguard.cli:main"
+
+[dependency-groups]
+dev = [
+    "ruff>=0.11.0",
+]
+
+[build-system]
+requires = ["uv_build>=0.13.13,<0.14.0"]
+build-backend = "uv_build"
+
+[tool.ruff]
+target-version = "py310"
+line-length = 100
+
+[tool.ruff.lint]
+select = [
+    "E",   # pycodestyle errors
+    "W",   # pycodestyle warnings
+    "F",   # pyflakes
+    "I",   # isort
+    "UP",  # pyupgrade
+    "B",   # flake8-bugbear
+    "SIM", # flake8-simplify
+    "RUF", # ruff-specific rules
+]
